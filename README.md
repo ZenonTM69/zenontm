@@ -91,6 +91,10 @@ Do this **after** the site is live on Vercel at zenontm.meme.
 
 **Every ~6 months** Spotify's connection expires (their rule; it can't be extended). The section will say Spotify data is unavailable. Repeat steps 4–5 (2 minutes).
 
-The site only asks for read-only permission to: what's playing now, recently played, and your top items. It can't control playback or change anything on your account. Visitors never log in to Spotify.
+The site asks for read-only permission to: what's playing now, recently played, and your top items. The one write permission is `playlist-modify-public`, used only to add visitors' song recommendations to a playlist called **"Recommended by visitors 💌"** (the site makes it automatically the first time someone sends a song). It can't control playback or change anything else. Visitors never log in to Spotify.
+
+**Song recommendations ("Recommend me a song").** Connections made before this feature existed are read-only, so the Send button says "opens very soon" until you redo steps 4–5 once. Spam limits: 5 songs per visitor per hour, 60 per hour in total, no duplicates. Searching and the "have I heard it" check work without reconnecting.
+
+**stats.fm** (today's minutes, all-time totals, "have I heard it"): reads the public profile `stats.fm/zenontm`, no keys needed. Keep that profile public or those parts hide. Optional settings: `STATSFM_USER`, `STATSFM_TIMEZONE` (default `Europe/Gibraltar`, when "today" starts).
 
 **Testing on your computer (optional):** Spotify doesn't allow `localhost`. Add a second Redirect URI `http://127.0.0.1:3000/api/spotify/callback` in your Spotify app, put the same values in `.env.local`, run `npm run dev`, and open `http://127.0.0.1:3000` (not localhost).

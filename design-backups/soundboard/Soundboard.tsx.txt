@@ -1,0 +1,257 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { pads, play, preload, audio, encodeTake, decodeTake, MAX_HITS, MAX_MS, type Hit } from "@/lib/soundboard";
+
+// The meme soundboard "piano".
+// - Click / tap / keyboard (keys shown on each pad) plays the meme, the sticker bursts out
+//   of the key, the meme's name flashes huge behind the board, big ones shake it.
+// - REC records a combo; SHARE makes a link (#beat=…) that plays it back for whoever opens it.
+// Keyboard only works while the board is on screen, and never while typing in a box.
+
+type Mode = "idle" | "rec" | "take" | "playing";
+type Particle = { el: HTMLImageElement; x: number; y: number; vx: number; vy: number; r: number; vr: number; born: number };
+
+export default function Soundboard() {
+  const board = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const keys = useRef<(HTMLButtonElement | null)[]>([]);
+  const flash = useRef<HTMLDivElement>(null);
+  const parts = useRef<Particle[]>([]);
+  const raf = useRef(0);
+  const calm = useRef(false);
+
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const [mode, setMode] = useState<Mode>("idle");
+  const [take, setTake] = useState<Hit[]>([]);
+  const [incoming, setIncoming] = useState(false);
+  const [note, setNote] = useState("");
+  const [recMs, setRecMs] = useState(0);
+  const rec = useRef<{ start: number; hits: Hit[] } | null>(null);
+  const timers = useRef<number[]>([]);
+  const modeRef = useRef<Mode>("idle");
+  modeRef.current = mode;
+
+  // ---- flying stickers ----
+  const loop = useCallback(() => {
+    const now = performance.now();
+    const H = window.innerHeight;
+    parts.current = parts.current.filter((p) => {
+      p.vy += 0.75;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.r += p.vr;
+      const age = now - p.born;
+      p.el.style.transform = `translate(${p.x}px, ${p.y}px) rotate(${p.r}deg)`;
+      p.el.style.opacity = String(Math.max(0, 1 - Math.max(0, age - 700) / 500));
+      const alive = age < 1200 && p.y < H + 200;
+      if (!alive) p.el.remove();
+      return alive;
+    });
+    raf.current = parts.current.length ? requestAnimationFrame(loop) : 0;
+  }, []);
+
+  const burst = useCallback((i: number) => {
+    const key = keys.current[i], box = layer.current;
+    if (!key || !box || calm.current) return;
+    const r = key.getBoundingClientRect();
+    const el = document.createElement("img");
+    el.src = pads[i].sticker;
+    el.alt = "";
+    el.className = "sb-fly";
+    box.appendChild(el);
+    if (parts.current.length > 24) parts.current.shift()?.el.remove();
+    parts.current.push({
+      el, x: r.left + r.width / 2 - el.offsetWidth / 2 || r.left, y: r.top, born: performance.now(),
+      vx: (Math.random() - 0.5) * 12, vy: -13 - Math.random() * 8, r: (Math.random() - 0.5) * 30, vr: (Math.random() - 0.5) * 14,
+    });
+    if (!raf.current) raf.current = requestAnimationFrame(loop);
+  }, [loop]);
+
+  // ---- one hit ----
+  const hit = useCallback((i: number) => {
+    const p = pads[i];
+    play(p);
+    const key = keys.current[i];
+    if (key) {
+      key.classList.remove("is-down");
+      void key.offsetWidth; // restart the press animation
+      key.classList.add("is-down");
+      window.setTimeout(() => key.classList.remove("is-down"), 160);
+    }
+    const f = flash.current;
+    if (f) {
+      f.textContent = p.label;
+      // size the flash so long names still fit across the board (phones use the CSS size and wrap)
+      const w = board.current?.clientWidth ?? 0;
+      f.style.fontSize = w > 700 ? `${Math.min(152, (w * 1.2) / Math.max(p.label.length, 4))}px` : "";
+      f.classList.remove("is-on");
+      void f.offsetWidth;
+      f.classList.add("is-on");
+    }
+    if (p.shake && !calm.current && board.current) {
+      board.current.classList.remove("sb-shake");
+      void board.current.offsetWidth;
+      board.current.classList.add("sb-shake");
+    }
+    burst(i);
+    // recording: the clock starts at the first hit, so there's no silence at the start
+    const r = rec.current;
+    if (modeRef.current === "rec" && r) {
+      if (!r.hits.length) r.start = performance.now();
+      r.hits.push([i, Math.round(performance.now() - r.start)]);
+      if (r.hits.length >= MAX_HITS) stopRec();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [burst]);
+
+  // ---- recording / playback ----
+  const clearTimers = () => { timers.current.forEach(clearTimeout); timers.current = []; };
+
+  const startRec = () => {
+    clearTimers();
+    audio();
+    rec.current = { start: performance.now(), hits: [] };
+    setRecMs(0);
+    setNote("Recording… hit some keys");
+    setMode("rec");
+  };
+  const stopRec = useCallback(() => {
+    const hits = rec.current?.hits ?? [];
+    rec.current = null;
+    setTake(hits);
+    setMode(hits.length ? "take" : "idle");
+    setNote(hits.length ? `${hits.length} hits recorded` : "Nothing recorded");
+  }, []);
+
+  const playTake = (t = take) => {
+    if (!t.length) return;
+    clearTimers();
+    audio();
+    setMode("playing");
+    setIncoming(false);
+    setNote("Playing…");
+    t.forEach(([i, ms]) => timers.current.push(window.setTimeout(() => hit(i), ms + 60)));
+    timers.current.push(window.setTimeout(() => { setMode("take"); setNote(""); }, t[t.length - 1][1] + 900));
+  };
+
+  const share = async () => {
+    const url = `${location.origin}${location.pathname}#beat=${encodeTake(take)}`;
+    try {
+      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+        await navigator.share({ title: "ZenonTM soundboard", text: "listen to this combo 💀", url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setNote("Link copied – send it to someone");
+    } catch {
+      window.prompt("Copy this link:", url);
+    }
+  };
+
+  // timer + auto stop while recording
+  useEffect(() => {
+    if (mode !== "rec") return;
+    const id = window.setInterval(() => {
+      const r = rec.current;
+      const ms = r && r.hits.length ? performance.now() - r.start : 0;
+      setRecMs(ms);
+      if (ms >= MAX_MS) stopRec();
+    }, 100);
+    return () => clearInterval(id);
+  }, [mode, stopRec]);
+
+  // ---- keyboard (only while the board is visible) ----
+  useEffect(() => {
+    calm.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const el = board.current;
+    if (!el) return;
+    let visible = false;
+    const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; }, { threshold: 0.3 });
+    io.observe(el);
+    const onKey = (e: KeyboardEvent) => {
+      if (!visible || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      const i = pads.findIndex((p) => p.key === e.key.toLowerCase());
+      if (i < 0) return;
+      e.preventDefault();
+      hit(i);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { io.disconnect(); window.removeEventListener("keydown", onKey); };
+  }, [hit]);
+
+  // ---- someone sent a combo link ----
+  useEffect(() => {
+    const m = location.hash.match(/#beat=([0-9a-z.]+)/i);
+    if (!m) return;
+    const t = decodeTake(m[1], pads.length);
+    if (!t.length) return;
+    setTake(t);
+    setMode("take");
+    setIncoming(true);
+    // wait for the loading screen to lift, then bring the board into view
+    let tries = 0;
+    const id = window.setInterval(() => {
+      if (!document.querySelector(".preloader") || ++tries > 40) {
+        clearInterval(id);
+        board.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 150);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => () => { clearTimers(); cancelAnimationFrame(raf.current); }, []);
+
+  const warm = () => { audio(); preload(pads); };
+
+  return (
+    <div className="sb" ref={board} onPointerEnter={warm} onFocus={warm}>
+      <div className="sb-flash" ref={flash} aria-hidden="true" />
+
+      {incoming && (
+        <div className="sb-incoming" role="status">
+          <span>Someone sent you a combo · {take.length} hits</span>
+          <button type="button" onClick={() => playTake()}>▶ Play it</button>
+        </div>
+      )}
+
+      <div className="sb-keys">
+        {pads.map((p, i) => (
+          <button
+            key={p.id}
+            ref={(n) => { keys.current[i] = n; }}
+            type="button"
+            className="sb-key"
+            aria-label={`Play ${p.label} (key ${p.key})`}
+            onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); hit(i); } }}
+            onClick={(e) => { if (e.detail === 0) hit(i); /* keyboard Enter/Space on a focused key */ }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={p.sticker} alt="" draggable={false} loading="lazy" />
+            <span className="sb-label">{p.label}</span>
+            <kbd>{p.key}</kbd>
+          </button>
+        ))}
+      </div>
+
+      <div className="sb-bar">
+        {mode === "rec" ? (
+          <button type="button" className="sb-btn sb-rec is-on" onClick={stopRec}>■ Stop</button>
+        ) : (
+          <button type="button" className="sb-btn sb-rec" onClick={startRec} disabled={mode === "playing"}>● Rec</button>
+        )}
+        <button type="button" className="sb-btn" onClick={() => playTake()} disabled={!take.length || mode === "rec" || mode === "playing"}>▶ Play</button>
+        <button type="button" className="sb-btn sb-share" onClick={share} disabled={!take.length || mode === "rec"}>↗ Share</button>
+        <span className="sb-note" aria-live="polite">
+          {mode === "rec" ? `● ${(recMs / 1000).toFixed(1)}s / ${MAX_MS / 1000}s` : note}
+        </span>
+        <span className="sb-hint">Keys {pads[0].key}–{pads[pads.length - 1].key} on a keyboard</span>
+      </div>
+
+      {/* on <body>, so the flying stickers can leave the board and cross the whole screen */}
+      {mounted && createPortal(<div className="sb-layer" ref={layer} aria-hidden="true" />, document.body)}
+    </div>
+  );
+}

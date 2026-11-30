@@ -6,8 +6,10 @@
 //    SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REFRESH_TOKEN
 //  See README for how to get them.
 //
-//  Scopes requested (read-only, nothing can be changed on your account):
-//    user-read-currently-playing, user-read-recently-played, user-top-read
+//  Scopes requested:
+//    user-read-currently-playing, user-read-recently-played, user-top-read (read-only)
+//    playlist-modify-public: ONLY used to add visitors' song recommendations to one
+//    playlist the site makes ("Recommended by visitors"). Nothing else is ever changed.
 // ============================================================
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -21,6 +23,7 @@ export const SPOTIFY_SCOPES = [
   "user-read-currently-playing",
   "user-read-recently-played",
   "user-top-read",
+  "playlist-modify-public",
 ];
 
 export type SpotifyState = "ok" | "not_connected" | "reconnect" | "busy" | "error";
@@ -93,7 +96,7 @@ export function redirectUri(request: Request) {
 
 // ---------- access token (1 hour, kept in memory) ----------
 
-let cached: { token: string; expiresAt: number } | null = null;
+let cached: { token: string; expiresAt: number; scope: string } | null = null;
 
 async function accessToken(): Promise<string> {
   if (!spotifyConfigured()) throw new SpotifyError("not_connected");
@@ -112,6 +115,7 @@ async function accessToken(): Promise<string> {
     access_token?: string;
     expires_in?: number;
     refresh_token?: string;
+    scope?: string;
     error?: string;
   };
 
@@ -129,7 +133,7 @@ async function accessToken(): Promise<string> {
     console.warn("Spotify returned a NEW refresh token. If the music section stops working, reconnect at /api/spotify/login.");
   }
 
-  cached = { token: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 };
+  cached = { token: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000, scope: data.scope ?? "" };
   return cached.token;
 }
 
@@ -154,18 +158,29 @@ function saveBlocks() {
 const ALL = "*";
 
 async function spotifyGet<T>(path: string, retry = true): Promise<T | null> {
+  return spotifyFetch<T>("GET", path, undefined, retry);
+}
+
+async function spotifyFetch<T>(method: string, path: string, body?: unknown, retry = true): Promise<T | null> {
   const endpoint = path.split("?")[0];
   const until = Math.max(blockedUntil.get(ALL) ?? 0, blockedUntil.get(endpoint) ?? 0);
   if (until > Date.now()) throw new SpotifyError("busy", until);
   const token = await accessToken();
   const res = await fetch(`${API}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
   });
   if (res.status === 204) return null; // e.g. nothing playing
   if (res.status === 401 && retry) {
     cached = null;
-    return spotifyGet<T>(path, false);
+    return spotifyFetch<T>(method, path, body, false);
+  }
+  // Spotify sometimes has a hiccup (HTTP 5xx): try a read once more after a moment
+  if (res.status >= 500 && retry && method === "GET") {
+    await new Promise((r) => setTimeout(r, 400));
+    return spotifyFetch<T>(method, path, body, false);
   }
   if (res.status === 429) {
     const wait = Number(res.headers.get("retry-after")) || 60;
@@ -176,7 +191,7 @@ async function spotifyGet<T>(path: string, retry = true): Promise<T | null> {
     throw new SpotifyError("busy", until);
   }
   if (!res.ok) {
-    console.warn(`Spotify request ${endpoint} failed (HTTP ${res.status}).`);
+    console.warn(`Spotify ${method} ${endpoint} failed (HTTP ${res.status}).`);
     throw new SpotifyError("error");
   }
   return (await res.json()) as T;
@@ -321,4 +336,139 @@ export function errorInfo(err: unknown) {
 export function errorCacheSeconds(err: unknown) {
   const until = err instanceof SpotifyError ? err.until : undefined;
   return until ? Math.max(30, Math.min(3600, Math.round((until - Date.now()) / 1000))) : 30;
+}
+
+// ============================================================
+//  SONG RECOMMENDATIONS (visitors search for a song and send it to you)
+// ============================================================
+
+export type RecSong = {
+  id: string;
+  title: string;
+  artists: { id: string; name: string }[];
+  album: string;
+  image: string | null;
+  thumb: string | null;
+  url: string | null;
+  durationMs: number;
+};
+
+type RawRecTrack = Omit<RawTrack, "artists"> & { artists?: { id: string; name: string }[]; is_local?: boolean };
+
+function toRecSong(t: RawRecTrack): RecSong {
+  const img = pickImages(t.album?.images);
+  return {
+    id: t.id,
+    title: t.name,
+    artists: (t.artists ?? []).map((a) => ({ id: a.id, name: a.name })),
+    album: t.album?.name ?? "",
+    image: img.large,
+    thumb: img.small,
+    url: t.external_urls?.spotify ?? null,
+    durationMs: t.duration_ms,
+  };
+}
+
+/** Search Spotify's whole catalogue (answers kept 30 min, so the same search costs nothing). */
+export async function searchSongs(query: string): Promise<RecSong[]> {
+  const q = query.trim().toLowerCase().slice(0, 80);
+  return remember(`search:${q}`, 30 * 60_000, async () => {
+    const data = await spotifyGet<{ tracks?: { items: (RawRecTrack | null)[] } }>(
+      `/search?type=track&limit=10&q=${encodeURIComponent(q)}`
+    );
+    const songs = (data?.tracks?.items ?? []).filter((t): t is RawRecTrack => !!t && !!t.id && !t.is_local).map(toRecSong);
+    for (const song of songs) seen.set(song.id, song);
+    if (seen.size > 2000) seen.delete(seen.keys().next().value as string);
+    return songs;
+  });
+}
+
+// songs that came up in searches, so picking one doesn't cost another Spotify request
+const seen = new Map<string, RecSong>();
+
+/** One song by its Spotify id (for pasted Spotify links). */
+export async function getSong(id: string): Promise<RecSong | null> {
+  if (!/^[A-Za-z0-9]{22}$/.test(id)) return null;
+  const known = seen.get(id);
+  if (known) return known;
+  return remember(`song:${id}`, 24 * HOUR, async () => {
+    const t = await spotifyGet<RawRecTrack>(`/tracks/${id}`);
+    return t ? toRecSong(t) : null;
+  });
+}
+
+/** True when the saved Spotify connection is allowed to add to playlists.
+ *  (Connections made before this feature existed are read-only: reconnect once to switch it on.) */
+export async function canRecommend(): Promise<boolean> {
+  if (!spotifyConfigured()) return false;
+  try {
+    await accessToken();
+  } catch {
+    return false;
+  }
+  return !!cached?.scope.split(" ").includes("playlist-modify-public");
+}
+
+const REC_NAME = "Recommended by visitors 💌";
+let recPlaylist: string | null = process.env.SPOTIFY_RECS_PLAYLIST_ID || null;
+
+/** The playlist recommendations go into. Made automatically the first time if it doesn't exist. */
+async function recsPlaylistId(): Promise<string> {
+  if (recPlaylist) return recPlaylist;
+  // already made earlier? (look through your playlists for it)
+  const me = await spotifyGet<{ id: string }>("/me");
+  for (let offset = 0; offset < 500; offset += 50) {
+    const page = await spotifyGet<{ items: ({ id: string; name: string; owner?: { id: string } } | null)[]; next: string | null }>(
+      `/me/playlists?limit=50&offset=${offset}`
+    );
+    const found = page?.items.find((p) => p && p.name === REC_NAME && p.owner?.id === me?.id);
+    if (found) return (recPlaylist = found.id);
+    if (!page?.next) break;
+  }
+  const made = await spotifyFetch<{ id: string }>("POST", "/me/playlists", {
+    name: REC_NAME,
+    description: "Songs people recommended me on zenontm.meme. Send me one!",
+    public: true,
+  });
+  if (!made?.id) throw new SpotifyError("error");
+  console.log("Made the recommendations playlist. To pin it, set SPOTIFY_RECS_PLAYLIST_ID =", made.id);
+  return (recPlaylist = made.id);
+}
+
+let recIds: { at: number; ids: Set<string> } | null = null;
+/** Songs already in the recommendations playlist (re-read at most every 10 min, plus our own adds). */
+async function recsSongIds(): Promise<Set<string>> {
+  if (recIds && Date.now() - recIds.at < 10 * 60_000) return recIds.ids;
+  const id = await recsPlaylistId();
+  const ids = new Set<string>();
+  for (let offset = 0; offset < 2000; offset += 50) {
+    const page = await spotifyGet<{ items: { item?: { id?: string } | null; track?: { id?: string } | null }[]; next: string | null }>(
+      `/playlists/${id}/items?limit=50&offset=${offset}`
+    );
+    for (const it of page?.items ?? []) {
+      const sid = it.item?.id ?? it.track?.id;
+      if (sid) ids.add(sid);
+    }
+    if (!page?.next) break;
+  }
+  recIds = { at: Date.now(), ids };
+  return ids;
+}
+
+export async function isRecommended(songId: string) {
+  return (await recsSongIds()).has(songId);
+}
+
+/** Adds a song to the top of the recommendations playlist. */
+export async function addRecommendation(songId: string): Promise<"added" | "already"> {
+  const ids = await recsSongIds();
+  if (ids.has(songId)) return "already";
+  const id = await recsPlaylistId();
+  await spotifyFetch("POST", `/playlists/${id}/items`, { uris: [`spotify:track:${songId}`], position: 0 });
+  ids.add(songId);
+  return "added";
+}
+
+export function recsPlaylistUrl() {
+  return recPlaylist ? `https://open.spotify.com/playlist/${recPlaylist}` : null;
 }

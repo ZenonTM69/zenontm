@@ -6,7 +6,7 @@ import { pop } from "@/lib/sfx";
 // with a tiny "pop" sound (only if the opening sound is switched on).
 // Clicking links, buttons, stickers etc. works normally and doesn't burst.
 
-const SKIP = "a, button, input, textarea, select, label, [data-stk], .dither, .vinyl, .big-title, .preloader, .draw-layer, .tool-dock, .draw-bar";
+const SKIP = "a, button, input, textarea, select, label, [data-stk], .dither, .vinyl, .big-title, .orbit, .preloader, .draw-layer, .tool-dock, .draw-bar";
 const SHAPES = ["sq", "dot", "plus", "tri"];
 
 export default function ClickBurst() {

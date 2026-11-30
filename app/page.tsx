@@ -5,7 +5,7 @@ import Reveal from "@/components/Reveal";
 import SpotifyCard from "@/components/SpotifyCard";
 import TopCharts from "@/components/TopCharts";
 import Gallery from "@/components/Gallery";
-import SocialCard from "@/components/SocialCard";
+import SocialOrbit from "@/components/SocialOrbit";
 import SocialBar from "@/components/SocialBar";
 import HeroTitle from "@/components/HeroTitle";
 import LiveStatus from "@/components/LiveStatus";
@@ -21,6 +21,11 @@ import ClickBurst from "@/components/ClickBurst";
 import SmartCursor from "@/components/SmartCursor";
 import HoverSounds from "@/components/HoverSounds";
 import Tools from "@/components/Tools";
+import KaraokeStrip from "@/components/KaraokeStrip";
+import ListenStats from "@/components/ListenStats";
+import Recommend from "@/components/Recommend";
+import MoodColor from "@/components/MoodColor";
+import Screensaver from "@/components/Screensaver";
 import DrinkChase from "@/components/DrinkChase";
 import Icon from "@/components/Icons";
 import { profile, socials as baseSocials, gallery, drink } from "@/lib/site";
@@ -93,6 +98,8 @@ export default async function Home() {
       <ClickBurst />
       <HoverSounds />
       <Tools />
+      <MoodColor />
+      <Screensaver />
       <DrinkChase />
       <SmartCursor />
 
@@ -147,8 +154,20 @@ export default async function Home() {
         {/* ================= MUSIC ================= */}
         <section id="music" className="section">
           <SectionHead title="Listening now" text="Live from my Spotify." />
+          <KaraokeStrip />
           <Reveal>
             <SpotifyCard />
+          </Reveal>
+          <Reveal>
+            <ListenStats />
+          </Reveal>
+        </section>
+
+        {/* ================= RECOMMEND ME A SONG ================= */}
+        <section id="recommend" className="section">
+          <SectionHead title="Recommend me a song" text="I'll check every song I've ever played to see if I know it." />
+          <Reveal>
+            <Recommend />
           </Reveal>
         </section>
 
@@ -213,14 +232,8 @@ export default async function Home() {
 
         {/* ================= SOCIALS ================= */}
         <section id="connect" className="section">
-          <SectionHead title="Where to find me" text="Tap to open. The copy button copies my username." />
-          <div className="socials">
-            {socials.map((s, i) => (
-              <Reveal key={s.name} delay={i * 60}>
-                <SocialCard s={s} />
-              </Reveal>
-            ))}
-          </div>
+          <SectionHead title="Where to find me" text="Pick one and warp straight there." />
+          <SocialOrbit socials={socials} />
         </section>
 
       </main>

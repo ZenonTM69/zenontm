@@ -40,6 +40,11 @@ const stroked: Record<string, string> = {
   muted: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM16 9.5l5 5M21 9.5l-5 5",
 };
 
+/** The raw shape of a filled icon (24×24 box), for drawing it in other ways – e.g. the 3D socials. */
+export function iconShape(name: string): { d: string; transform?: string } | null {
+  return filled[name] ? { d: filled[name], transform: nudge[name] } : null;
+}
+
 export default function Icon({ name, size = 22 }: { name: string; size?: number }) {
   const f = filled[name];
   const s = stroked[name];
