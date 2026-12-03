@@ -70,17 +70,27 @@ export const drink = {
 // Music: everything in the music section now comes LIVE from your Spotify
 // (see lib/spotify.ts and the README). There is no fake music data any more.
 
-// Gallery: YOUR photos only. Put them in /public/gallery and add one line each, e.g.
-//   { src: "/gallery/beach.jpg", caption: "Beach, June" },
-// Any number works – the layout adapts. Caption is optional. Newest first looks nice.
-// While this list is empty, the gallery shows a small "photos soon" note.
-// Videos work too: { src: "/gallery/clip.mp4", poster: "/gallery/clip.jpg", video: true }
-export type Photo = { src: string; caption?: string; video?: boolean; poster?: string };
-const clip = (n: number): Photo => {
+// Gallery: YOUR photos and videos, shown in THIS order (put the newest at the top).
+// Put files in /public/gallery and add one line each, e.g.
+//   { src: "/gallery/beach.jpg", caption: "Beach, June", added: "2026-06-01" },
+// Videos: { src: "/gallery/clip.mp4", poster: "/gallery/clip.jpg", video: true }
+// caption is optional. added = the day it went on the site; it shows a "NEW" badge for 3 weeks.
+// While this list is empty, the gallery shows a small "Nothing up yet" note.
+export type Photo = { src: string; caption?: string; video?: boolean; poster?: string; added?: string };
+const clip = (n: number, added?: string): Photo => {
   const id = `v${String(n).padStart(2, "0")}`;
-  return { src: `/gallery/${id}.mp4`, poster: `/gallery/${id}.jpg`, video: true };
+  return { src: `/gallery/${id}.mp4`, poster: `/gallery/${id}.jpg`, video: true, added };
 };
-export const gallery: Photo[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(clip);
+export const gallery: Photo[] = [
+  // added 3 Dec 2026 (newest first)
+  clip(15, "2026-12-03"),
+  clip(14, "2026-12-03"),
+  clip(13, "2026-12-03"),
+  clip(12, "2026-12-03"),
+  // added 25 Nov 2026
+  clip(11),
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => clip(n)),
+];
 
 export const navLinks = [
   { href: "#home", label: "Home" },

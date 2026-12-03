@@ -24,6 +24,7 @@ import Tools from "@/components/Tools";
 import KaraokeStrip from "@/components/KaraokeStrip";
 import ListenStats from "@/components/ListenStats";
 import Recommend from "@/components/Recommend";
+import SongOfDay from "@/components/SongOfDay";
 import MoodColor from "@/components/MoodColor";
 import Screensaver from "@/components/Screensaver";
 import DrinkChase from "@/components/DrinkChase";
@@ -163,6 +164,14 @@ export default async function Home() {
           </Reveal>
         </section>
 
+        {/* ================= SONG OF THE DAY ================= */}
+        <section id="song-of-the-day" className="section">
+          <SectionHead title="Song of the day" text="Whatever I have played the most today." />
+          <Reveal>
+            <SongOfDay />
+          </Reveal>
+        </section>
+
         {/* ================= RECOMMEND ME A SONG ================= */}
         <section id="recommend" className="section">
           <SectionHead title="Recommend me a song" text="I'll check every song I've ever played to see if I know it." />
@@ -224,7 +233,7 @@ export default async function Home() {
 
         {/* ================= GALLERY (photos + videos) ================= */}
         <section id="gallery" className="section">
-          <SectionHead title="Gallery" />
+          <SectionHead title="Gallery" text="Newest first. Swipe, drag or use the arrows." />
           <Reveal className="reveal-wipe">
             <Gallery photos={gallery} />
           </Reveal>

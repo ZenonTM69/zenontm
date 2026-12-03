@@ -68,6 +68,46 @@ const DEFS: Def[] = [
   { id: "monkey", at: [0.47, 0.0], atPhone: [0, 0], rot: -6, cls: "stk-photo stk-monkey", node: <Pic src="/stickers/monkey.webp" w={497} h={550} /> },
 ];
 
+// ---- Phones: a different random set every visit ----
+// Logo + name always show. The other spots are filled at random (preferring stickers that
+// weren't shown last visit), "wide" spots get landscape stickers, "small" spots the rest.
+// Spots are chosen to stay clear of the title, status line and social buttons.
+const PHONE_FIXED: Record<string, [number, number]> = { logo: [0.04, 0.3], name: [0.98, 0] };
+const PHONE_SPOTS: { at: [number, number]; wide: boolean }[] = [
+  { at: [0, 0], wide: false }, // top row
+  { at: [0.3, 0], wide: true },
+  { at: [0.64, 0], wide: false },
+  { at: [0.34, 0.35], wide: false }, // beside the title
+  { at: [0.86, 0.36], wide: false },
+  // y = -1: just under the social buttons (worked out on the page, since that line moves
+  // when the "now playing" status appears)
+  { at: [0.02, -1], wide: true },
+  { at: [0.52, -1], wide: false },
+  { at: [0.98, -1], wide: true },
+];
+const WIDE = new Set(["fred", "sam", "jensen", "ps3", "brain"]);
+const LAST_KEY = "zt-phone-stickers";
+
+let thisVisit: Record<string, [number, number]> | null = null; // pick once per page load
+
+function pickPhone(): Record<string, [number, number]> {
+  if (thisVisit) return thisVisit;
+  let last: string[] = [];
+  try { last = JSON.parse(localStorage.getItem(LAST_KEY) || "[]"); } catch {}
+  const pool = DEFS.map((d) => d.id).filter((id) => !(id in PHONE_FIXED));
+  // shuffle, then put last visit's stickers at the back of the queue
+  const order = pool.map((id) => ({ id, r: Math.random() + (last.includes(id) ? 1 : 0) })).sort((a, b) => a.r - b.r).map((o) => o.id);
+  const wide = order.filter((id) => WIDE.has(id));
+  const small = order.filter((id) => !WIDE.has(id));
+  const pick: Record<string, [number, number]> = { ...PHONE_FIXED };
+  for (const spot of PHONE_SPOTS) {
+    const id = (spot.wide ? wide : small).shift();
+    if (id) pick[id] = spot.at;
+  }
+  try { localStorage.setItem(LAST_KEY, JSON.stringify(Object.keys(pick))); } catch {}
+  return (thisVisit = pick);
+}
+
 export default function Stickers() {
   const box = useRef<HTMLDivElement>(null);
   const els = useRef<Record<string, HTMLDivElement | null>>({});
@@ -75,6 +115,8 @@ export default function Stickers() {
   const [ready, setReady] = useState(false);
   const [phone, setPhone] = useState(false);
   const [np, setNp] = useState<NowPlaying | null>(null);
+  const [phonePick, setPhonePick] = useState<Record<string, [number, number]>>({});
+  const pickRef = useRef<Record<string, [number, number]>>({});
   const kick = useRef<() => void>(() => {});
 
   // Live song from LiveStatus (no extra Spotify requests)
@@ -90,9 +132,19 @@ export default function Stickers() {
     if (!el) return;
     const isPhone = window.matchMedia("(max-width: 760px)").matches;
     setPhone(isPhone);
+    if (isPhone) {
+      bodies.current = {}; // fresh positions for the new random set
+      pickRef.current = pickPhone();
+      setPhonePick(pickRef.current);
+    }
     let raf = 0;
     let last = performance.now();
     let dragging: string | null = null;
+    const anchored = new Set<string>(); // phone stickers that sit under the social buttons (until moved)
+    const underSocials = () => {
+      const nav = document.querySelector("nav[aria-label='My social media']");
+      return nav ? nav.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 10 : null;
+    };
 
     const place = () => {
       const W = el.clientWidth, H = el.clientHeight;
@@ -102,9 +154,15 @@ export default function Stickers() {
         const b = bodies.current[id];
         const w = node.offsetWidth, h = node.offsetHeight;
         if (!b) {
-          const at = def ? (isPhone ? def.atPhone : def.at) : isPhone ? [0.5, 0.02] : [0.42, 0.06];
-          bodies.current[id] = { x: at[0] * (W - w), y: at[1] * (H - h), vx: 0, vy: 0, rot: def?.rot ?? -4, vr: 0, w, h };
+          const at = def ? (isPhone ? pickRef.current[id] ?? def.atPhone : def.at) : isPhone ? [0.5, 0.02] : [0.42, 0.06];
+          let y = at[1] * (H - h);
+          if (at[1] < 0) {
+            anchored.add(id);
+            y = underSocials() ?? H - h;
+          }
+          bodies.current[id] = { x: at[0] * (W - w), y: Math.min(y, H - h), vx: 0, vy: 0, rot: def?.rot ?? -4, vr: 0, w, h };
         } else {
+          if (anchored.has(id)) b.y = underSocials() ?? b.y;
           b.w = w;
           b.h = h;
           b.x = Math.min(Math.max(0, b.x), W - w);
@@ -158,6 +216,7 @@ export default function Stickers() {
       const id = target.dataset.stk!;
       const b = bodies.current[id];
       if (!b) return;
+      anchored.delete(id);
       e.preventDefault();
       target.setPointerCapture(e.pointerId);
       target.classList.add("is-grabbed");
@@ -196,6 +255,7 @@ export default function Stickers() {
 
     // Secret mode (see EasterEgg.tsx): everything gets flung around
     const blast = () => {
+      anchored.clear();
       Object.values(bodies.current).forEach((b) => {
         b.vx = (Math.random() - 0.5) * 70;
         b.vy = (Math.random() - 0.5) * 70;
@@ -230,7 +290,7 @@ export default function Stickers() {
     node.style.transform = `translate3d(${b.x}px, ${b.y}px, 0) rotate(${b.rot}deg)`;
   }, [song, phone]);
 
-  const shown = DEFS.filter((d) => !phone || d.phone);
+  const shown = DEFS.filter((d) => !phone || d.id in phonePick);
 
   return (
     <div ref={box} className={`stickers ${ready ? "is-ready" : ""}`} aria-hidden="true">
