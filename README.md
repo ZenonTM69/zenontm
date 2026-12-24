@@ -1,6 +1,6 @@
 # ZenonTM – personal website
 
-A dark, glassy, animated personal site built with **Next.js** (a popular web framework) and ready for **Vercel** hosting. Intended domain: **zenontm.meme**.
+An animated personal site that takes its colours from the album cover being played, built with **Next.js** (a popular web framework) and ready for **Vercel** hosting. Intended domain: **zenontm.meme**.
 
 ## Preview it on your computer
 
@@ -14,11 +14,12 @@ A dark, glassy, animated personal site built with **Next.js** (a popular web fra
 
 ## Change the content (no coding needed)
 
-Open **`lib/site.ts`**. Your name, status line, the animated words under your name (`roles`), stats, social links and gallery captions are all there (music comes live from Spotify) as simple text. Replace the placeholders, save, and the page updates.
+Open **`lib/site.ts`**. Your name, status line, social links, short links and gallery captions are all there as simple text (music comes live from Spotify). Replace the placeholders, save, and the page updates.
 
-- **Profile picture:** put your image in the `public` folder (e.g. `public/me.jpg`) and set `avatar: "/me.jpg"` in `lib/site.ts`.
-- **Gallery photos:** put images in `public/gallery/` and add `src: "/gallery/photo1.jpg"` to an item. The grid is arranged for 7 photos.
-- **Discord:** clicking the Discord card copies your username (Discord has no simple profile links). Set `copy: false` and a server invite `url` if you'd rather link a server.
+- **Hero photo:** put your image in the `public` folder and change `heroPhoto` in `lib/site.ts`. A cut-out with a see-through background looks best.
+- **Gallery:** put photos or videos in `public/gallery/` and add a line to `gallery` in `lib/site.ts`, newest first.
+- **Discord:** clicking it copies your username (Discord has no simple profile links). Set `copy: false` and a server invite `url` if you would rather link a server.
+- **Record player:** it plays a 30-second clip of the real song from Apple Music. To go back to the home-made beat, set `songOnDeck` to `false` in `lib/site.ts`.
 - **Colours:** the top of `app/globals.css`.
 
 ## What's where (for the curious)
@@ -91,10 +92,10 @@ Do this **after** the site is live on Vercel at zenontm.meme.
 
 **Every ~6 months** Spotify's connection expires (their rule; it can't be extended). The section will say Spotify data is unavailable. Repeat steps 4–5 (2 minutes).
 
-The site asks for read-only permission to: what's playing now, recently played, and your top items. The one write permission is `playlist-modify-public`, used only to add visitors' song recommendations to a playlist called **"Recommended by visitors 💌"** (the site makes it automatically the first time someone sends a song). It can't control playback or change anything else. Visitors never log in to Spotify.
+The site asks for read-only permission to: what's playing now, recently played, and your top items. It can't control playback or change anything. Visitors never log in to Spotify.
 
-**Song recommendations ("Recommend me a song").** Connections made before this feature existed are read-only, so the Send button says "opens very soon" until you redo steps 4–5 once. Spam limits: 5 songs per visitor per hour, 60 per hour in total, no duplicates. Searching and the "have I heard it" check work without reconnecting.
+**Short links.** `zenontm.meme/instagram` goes straight to your Instagram. The same works for `/snapchat`, `/x`, `/tiktok`, `/youtube`, `/dm` and `/drink`. Change or add them in `shortLinks` in `lib/site.ts`.
 
-**stats.fm** (today's minutes, all-time totals, "have I heard it"): reads the public profile `stats.fm/zenontm`, no keys needed. Keep that profile public or those parts hide. Optional settings: `STATSFM_USER`, `STATSFM_TIMEZONE` (default `Europe/Gibraltar`, when "today" starts).
+**stats.fm** (today's minutes, all-time totals): reads the public profile `stats.fm/zenontm`, no keys needed. Keep that profile public or those parts hide. Optional settings: `STATSFM_USER`, `STATSFM_TIMEZONE` (default `Europe/Gibraltar`, when "today" starts).
 
 **Testing on your computer (optional):** Spotify doesn't allow `localhost`. Add a second Redirect URI `http://127.0.0.1:3000/api/spotify/callback` in your Spotify app, put the same values in `.env.local`, run `npm run dev`, and open `http://127.0.0.1:3000` (not localhost).
